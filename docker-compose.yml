@@ -1,0 +1,262 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: retailpos-postgres
+    environment:
+      POSTGRES_DB: retailpos
+      POSTGRES_USER: retailpos
+      POSTGRES_PASSWORD: retailpos_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retailpos"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: retailpos-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: retailpos-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    ports:
+      - "2181:2181"
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: retailpos-kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "9092:9092"
+
+  api-gateway:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: api-gateway
+    container_name: retailpos-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      SERVICE_NAME: api-gateway
+      PORT: "8000"
+      ENVIRONMENT: development
+    depends_on:
+      - pos-service
+      - inventory-service
+      - customer-service
+      - financial-service
+      - pricing-service
+      - auth-service
+
+  pos-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: pos-service
+    container_name: retailpos-pos
+    ports:
+      - "8080:8080"
+    environment:
+      SERVICE_NAME: pos-service
+      PORT: "8080"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: dev-jwt-secret-change-in-production
+      KAFKA_BROKERS: kafka:29092
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  inventory-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: inventory-service
+    container_name: retailpos-inventory
+    ports:
+      - "8081:8081"
+    environment:
+      SERVICE_NAME: inventory-service
+      PORT: "8081"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  customer-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: customer-service
+    container_name: retailpos-customer
+    ports:
+      - "8082:8082"
+    environment:
+      SERVICE_NAME: customer-service
+      PORT: "8082"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  financial-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: financial-service
+    container_name: retailpos-financial
+    ports:
+      - "8083:8083"
+    environment:
+      SERVICE_NAME: financial-service
+      PORT: "8083"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pricing-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: pricing-service
+    container_name: retailpos-pricing
+    ports:
+      - "8084:8084"
+    environment:
+      SERVICE_NAME: pricing-service
+      PORT: "8084"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  auth-service:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      args:
+        SERVICE: auth-service
+    container_name: retailpos-auth
+    ports:
+      - "8085:8085"
+    environment:
+      SERVICE_NAME: auth-service
+      PORT: "8085"
+      ENVIRONMENT: development
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: retailpos
+      DB_USER: retailpos
+      DB_PASSWORD: retailpos_dev_password
+      JWT_SECRET: dev-jwt-secret-change-in-production
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: retailpos-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      API_GATEWAY_URL: http://api-gateway:8000
+    depends_on:
+      - api-gateway
+
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: retailpos-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: retailpos-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
